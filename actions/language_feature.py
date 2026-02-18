@@ -46,7 +46,7 @@ class LanguageFeature:
         self.splats = splatdata
         self.language_feature = splatdata.get_data()['language_feature']
         self.num_class = 5
-        self.prune_rate = 1.0
+        self.prune_rate = 0.7
         self.masks = None
 
         self.gs_scores = torch.zeros(self.language_feature.shape[0])
@@ -89,7 +89,7 @@ class LanguageFeature:
 
         self._threshold_slider = self.server.gui.add_slider(
             "Threshold",
-            min=0.0, max=1.0, step=0.01, initial_value=0.6,
+            min=0.0, max=1.0, step=0.01, initial_value=0.7,
             marks=(0.0, 0.25, 0.5, 0.75, 1.0),
             hint="Splats whose similarity score exceeds this value are highlighted red.",
             order=2.0,
