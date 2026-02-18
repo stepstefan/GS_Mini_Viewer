@@ -12,7 +12,7 @@ class BasicFeature:
             self._depth = self.server.gui.add_button('Depth')
             self._normal = self.server.gui.add_button('Normal From Depth')
             self._snapshot = self.server.gui.add_button('Snapshot')
-            
+
             self._rgb.on_click(self.get_rgb)
             self._depth.on_click(self.get_depth)
             self._normal.on_click(self.get_normal)
@@ -38,7 +38,7 @@ class BasicFeature:
         self.viewer.update_splat_renderer(splats=self.splatdata, render_mode=self.mode)
     
     def snapshot(self, _):
-        
+
         self.idx = self.viewer.snapshot(self.idx)
-        
+
         

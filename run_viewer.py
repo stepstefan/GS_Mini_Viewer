@@ -14,7 +14,6 @@ from core.viewer import ViewerEditor
 from core.splat import SplatData
 from actions.language_feature import LanguageFeature
 import functools
-from actions.base import BasicFeature
 
 def main():
 
@@ -72,12 +71,11 @@ def main():
         render_fn=viewer_render_fn_partial,
         mode="rendering",
     )
-    
-    base = BasicFeature(viewer_editor, splats)
+
     language_feature = LanguageFeature(viewer_editor, splats, feature_type=args.feature_type)
-    
-    server.scene.add_frame('origin')
-    server.scene.add_grid('grid', plane='xz')
+
+    server.scene.add_frame('origin', show_axes=False, visible=False)
+    server.scene.add_grid('grid', plane='xz', visible=False)
     
     print("Viewer running... Ctrl+C to exit.")
     while True:

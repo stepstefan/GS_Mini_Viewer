@@ -24,9 +24,18 @@ class RenderTask(object):
 
 class ViewerEditor(nerfview.Viewer):
 
-    def __init__(self, 
-                 splat_args, 
-                 splat_data, 
+    def _init_rendering_tab(self):
+        """Override to create the Settings folder collapsed and at the bottom."""
+        from nerfview.render_panel import RenderTabState
+        self.render_tab_state = RenderTabState()
+        self._rendering_tab_handles = {}
+        self._rendering_folder = self.server.gui.add_folder(
+            "Settings", expand_by_default=False, order=999.0
+        )
+
+    def __init__(self,
+                 splat_args,
+                 splat_data,
                  *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._editor = None
@@ -35,9 +44,15 @@ class ViewerEditor(nerfview.Viewer):
         self.language_feature = splat_args.language_feature
         self.mode = "rgb"
         self.splats = splat_data
+        _default_c2w = np.array([
+            [-9.87915519e-01,  1.87973376e-02,  1.53849239e-01,  3.62338296e-01],
+            [-1.54993317e-01, -1.19812789e-01, -9.80623255e-01,  4.72677222e-01],
+            [ 4.16333634e-17, -9.92618535e-01,  1.21278375e-01,  9.71440669e-02],
+            [ 0.00000000e+00,  0.00000000e+00,  0.00000000e+00,  1.00000000e+00],
+        ])
         self.camera_state = nerfview.CameraState(
-            c2w=np.eye(4),
-            fov=np.deg2rad(45.0),
+            c2w=_default_c2w,
+            fov=np.deg2rad(75.0),
             aspect=16.0 / 9.0,
         )
         self._base_render_fn = None
@@ -97,20 +112,95 @@ class ViewerEditor(nerfview.Viewer):
                 "FOV", min=10, max=120, step=1, initial_value=slider_default
             )
             self._fov_slider.on_update(self.rerender_K)
-           
-            
+
+            self._print_pose_button = self.server.gui.add_button("Print Camera Pose")
+            self._print_pose_button.on_click(self._print_camera_pose)
+
+        # Hide all nerfview trajectory and extra render controls; keep only
+        # reset_up_button, our Max Img Res, and our FOV slider.
+        _HIDE_HANDLES = [
+            "viewer_res_slider", "fov_degrees_slider", "render_res_vec2",
+            "add_keyframe_button", "clear_keyframes_button",
+            "loop_checkbox", "tension_slider", "move_checkbox",
+            "show_keyframe_checkbox", "show_spline_checkbox",
+            "transition_sec_number", "framerate_number", "duration_number",
+            "trajectory_name_text", "preview_frame_slider",
+            "load_camera_path_button", "save_camera_path_button",
+            "play_button", "pause_button",
+            "preview_save_camera_path_button", "preview_render_stop_button",
+            "dump_video_button",
+        ]
+        for key in _HIDE_HANDLES:
+            handle = self._rendering_tab_handles.get(key)
+            if handle is not None:
+                handle.visible = False
+
+        # Floating panel: large, logo-free overlay for clean presentation.
+        self.server.gui.set_panel_label("Scene Search")
+        self.server.gui.configure_theme(
+            control_layout="floating",
+            control_width="large",
+            dark_mode=True,
+            show_logo=False,
+            show_share_button=False,
+            brand_color=(255, 211, 105),
+        )
+
+        # Inject global CSS to uniformly scale the panel for presentation.
+        # Increasing the root font-size scales every em-based dimension in
+        # the Mantine UI: panel width (24em), label widths, input heights,
+        # padding, etc.  This keeps everything naturally aligned.
+        self.server.gui.add_html(
+            """<style>
+:root {
+  font-size: 20px !important;
+  --mantine-font-size-xs: 1rem;
+  --mantine-font-size-sm: 1.1rem;
+}
+/* Taller inputs */
+.mantine-Input-input {
+  height: 2.5rem !important;
+  min-height: 2.5rem !important;
+  font-size: 1rem !important;
+}
+/* Readable labels */
+label {
+  font-size: 1rem !important;
+}
+/* Taller buttons */
+.mantine-Button-root {
+  height: 2.4rem !important;
+  min-height: 2.4rem !important;
+}
+.mantine-Button-label {
+  font-size: 1rem !important;
+}
+/* Wider number readout beside slider */
+.mantine-NumberInput-root {
+  width: 4.5rem !important;
+  min-width: 4.5rem !important;
+}
+/* More vertical breathing room between controls */
+.mantine-Box-root {
+  padding-bottom: 0.6em;
+}
+</style>""",
+            order=-999.0,
+        )
+
         @self.server.on_client_connect
         def handle_client_connect(client: viser.ClientHandle):
             print("Client connected")
-            # if client.client_id not in self.processed_clients:
-            self.splat_central_point = self.find_splat_central_point()
-            # client.camera.position = np.array([0.0, 0.0, -10.0])
-            client.camera.position = self.splat_central_point + np.array([0.0, 0.0, -10.0])
-            client.camera.wxyz = np.array([0.0, 0.0, 0.0, 1.0])
-            if os.path.exists(".tmp/camera_state.json"):
-                client.camera.position = self.camera_state.c2w[:3, 3]
-                R = self.camera_state.c2w[:3, :3]
-                client.camera.wxyz = rotation_matrix_to_quaternion(R)
+            c2w = self.camera_state.c2w
+            position = c2w[:3, 3]
+            R = c2w[:3, :3]
+            # View direction is -Z column of rotation matrix
+            view_dir = -R[:, 2]
+            client.camera.position = position
+            client.camera.wxyz = rotation_matrix_to_quaternion(R)
+            client.camera.fov = self.camera_state.fov
+            # Set look_at just slightly ahead so orbit distance (zoom) is minimal
+            client.camera.look_at = position + view_dir * 0.1
 
 
     def find_splat_central_point(self) -> np.ndarray:
@@ -235,6 +325,23 @@ class ViewerEditor(nerfview.Viewer):
         idx=idx+1
         return idx
     
+    def _print_camera_pose(self, _):
+        clients = self.server.get_clients()
+        if not clients:
+            print("No clients connected.")
+            return
+        client = list(clients.values())[0]
+        camera_state = self.get_camera_state(client)
+        c2w = camera_state.c2w
+        fov = client.camera.fov
+        print("=" * 50)
+        print("Current Camera Pose")
+        print("=" * 50)
+        print(f"Position (x, y, z): {c2w[:3, 3]}")
+        print(f"FOV (rad): {fov:.4f}  (deg): {np.rad2deg(fov):.1f}")
+        print(f"C2W matrix:\n{c2w}")
+        print("=" * 50)
+
     def rerender_K(self, event: viser.GuiEvent):
         degrees = float(self._fov_slider.value)
         fov_radians = np.deg2rad(degrees)

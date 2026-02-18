@@ -49,9 +49,6 @@ class LanguageFeature:
         self.prune_rate = 1.0
         self.masks = None
 
-        self._feature_map = False
-        self._normal_map = False
-        self._hard_class = False
         self.gs_scores = torch.zeros(self.language_feature.shape[0])
         self.classes_colors = torch.zeros_like(self.language_feature)
         self.labels = torch.zeros(self.language_feature.shape[0])
@@ -76,40 +73,42 @@ class LanguageFeature:
         # self.network = OpenCLIPNetwork(self.config)
         self.language_feature_large = splatdata.get_large()
     
-        with self.server.gui.add_folder(label="Language Feature"):
-            self._feature_vis_button = self.server.gui.add_button("Feature Map")
-            self._feature_vis_button.on_click(self._toggle_feature_map)
-            
-            self._text_prompt = self.server.gui.add_text("Text Prompt", initial_value="chair")
-            self._text_prompt.on_update(self.update_language_feature)
-            self._text_prompt_rate = self.server.gui.add_text("Rate", initial_value="0.6")
-            self._text_prompt_rate.on_update(self.update_prune_rate)
+        # Top-level elements with low order values so they appear
+        # above the collapsed "Settings" folder (order=999).
+        self._search_desc = self.server.gui.add_markdown(
+            "*Type a concept to highlight matching objects.*",
+            order=0.0,
+        )
+        self._text_prompt = self.server.gui.add_text(
+            "Query",
+            initial_value="",
+            hint="e.g.  chair,  window,  table ...",
+            order=1.0,
+        )
+        self._text_prompt.on_update(self.update_language_feature)
 
-            self._prune_based_on_text = self.server.gui.add_button("Prune based on text prompt")
-            self._prune_based_on_text.on_click(self.prune_based_on_text)
-            
-            self._feature_vis_button = self.server.gui.add_button("Normal Map")
-            self._feature_vis_button.on_click(self._toggle_normal_map)
-            
-            # self._hard_class_button = self.server.gui.add_button("Hard Label Class")
-            # self._hard_class_button.on_click(self._get_hard_class)
+        self._threshold_slider = self.server.gui.add_slider(
+            "Threshold",
+            min=0.0, max=1.0, step=0.01, initial_value=0.6,
+            marks=(0.0, 0.25, 0.5, 0.75, 1.0),
+            hint="Splats whose similarity score exceeds this value are highlighted red.",
+            order=2.0,
+        )
+        self._threshold_slider.on_update(self.update_prune_rate)
 
-            # self._class_number = self.server.gui.add_text("Class numbers", initial_value="5")
-            # self._class_number.on_update(self.update_class_number)
+        self._action_buttons = self.server.gui.add_button_group(
+            "Action",
+            options=("Isolate", "Reset"),
+            hint="Isolate: hide non-matching splats  ·  Reset: restore all",
+            order=3.0,
+        )
+        self._action_buttons.on_click(self._handle_action)
 
-            # self._check_classes_id = self.server.gui.add_text("Target Class ID", initial_value="-1")
-            # self._check_classes_id.on_update(self.show_target_class)
-
-            # self._prune_based_on_classes_id = self.server.gui.add_button("Prune based on ClassID")
-            # self._prune_based_on_classes_id.on_click(self.prune_based_on_class_ids)
-
-    def _toggle_feature_map(self, _):
-        self._feature_map = True
-        self.update_splat_renderer()
-    
-    def _toggle_normal_map(self, _):
-        self._normal_map = True
-        self.update_splat_renderer()
+    def _handle_action(self, event: viser.GuiEvent) -> None:
+        if event.target.value == "Isolate":
+            self.prune_based_on_text(event)
+        else:
+            self.reset(event)
 
     def _get_text_feature(self, text):
         text_feature = self.network.encode_text(text)
@@ -174,19 +173,23 @@ class LanguageFeature:
     #         self.masks = ~(self.class_id == self.labels)
     #     self.update_splat_renderer()
         
-    def update_prune_rate(self, text):
-        self.prune_rate = float(text.target.value)
+    def reset(self, _):
+        self.gs_scores = torch.zeros(self.language_feature.shape[0]).to(self.language_feature.device)
+        self.masks = None
+        self.update_splat_renderer()
+
+    def update_prune_rate(self, event):
+        self.prune_rate = float(event.target.value)
         self.update_splat_renderer()
 
     def update_splat_renderer(self, device='cuda', backend='gsplat'):
         means, norms, quats, scales, opacities, colors, sh_degree, language_feature = self.splats.get_data().values()
-        # print(self._feature_map, self._normal_map)
+
         if self.gs_scores.sum() != 0:
             new_colors = colors.clone()
             new_colors[self.gs_scores > self.prune_rate] = RGB2SH(torch.tensor([1, 0, 0]).to(device)).unsqueeze(0)
-            # language_feature[self.gs_scores > self.prune_rate] = RGB2SH(torch.tensor([1, 0, 0]).to(device)).unsqueeze(0)
             print("there are {} points with score > {}".format((self.gs_scores > self.prune_rate).sum(), self.prune_rate))
-        
+
         if self.masks is not None:
             mask = self.masks
             means = means[mask]
@@ -194,51 +197,16 @@ class LanguageFeature:
             scales = scales[mask]
             opacities = opacities[mask]
             colors = colors[mask]
-            # new_colors = new_colors[mask]
-            classes_colors = self.classes_colors[mask]
-            language_feature = self.language_feature[mask]
-        
-        if self._feature_map:
-            render_fn = functools.partial(self.viewer.render_fn, 
-                                          means=means, 
-                                          quats=quats, 
-                                          scales=scales,
-                                          opacities=opacities,
-                                          colors=language_feature,
-                                          sh_degree=None,
-                                          device=device,
-                                          backend=backend)
-        
-        elif self._normal_map:
-            render_fn = functools.partial(self.viewer.render_fn, 
-                                          means=means, 
-                                          quats=quats, 
-                                          scales=scales,
-                                          opacities=opacities,
-                                          colors=norms,
-                                          sh_degree=None,
-                                          device=device,
-                                          backend=backend)
-        # elif self._hard_class:
-        #     render_fn = functools.partial(self.viewer.render_fn, 
-        #                                   means=means, 
-        #                                   quats=quats, 
-        #                                   scales=scales,
-        #                                   opacities=opacities,
-        #                                   colors=classes_colors,
-        #                                   sh_degree=None,
-        #                                   device=device,
-        #                                   backend=backend)
-        else:
-            render_fn = functools.partial(self.viewer.render_fn, 
-                                          means=means, 
-                                          quats=quats, 
-                                          scales=scales,
-                                          opacities=opacities,
-                                          colors=new_colors if self.gs_scores.sum() != 0 and self.masks is None else colors,
-                                          sh_degree=sh_degree,
-                                          device=device,
-                                          backend=backend)
+
+        render_fn = functools.partial(self.viewer.render_fn,
+                                      means=means,
+                                      quats=quats,
+                                      scales=scales,
+                                      opacities=opacities,
+                                      colors=new_colors if self.gs_scores.sum() != 0 and self.masks is None else colors,
+                                      sh_degree=sh_degree,
+                                      device=device,
+                                      backend=backend)
 
         self.viewer.render_fn = render_fn
-        self.viewer.rerender(None) 
+        self.viewer.rerender(None)
